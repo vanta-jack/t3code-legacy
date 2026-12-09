@@ -119,6 +119,11 @@ T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID=com.example.t3code \
 vp run ios:release
 ```
 
+For an iPadOS 16.4 device, add `T3CODE_IOS_LEGACY_DEVICE=1`. That build targets iOS 16.4, omits
+T3 Connect sign-in (its native SDK needs iOS 17), cannot load tunnelled previews, and keeps location
+updates running in the background so connections stay open. The `Mobile iOS legacy IPA` workflow
+builds it unsigned in forks.
+
 Build and run the local iOS preview app:
 
 ```bash

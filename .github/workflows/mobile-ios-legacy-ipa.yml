@@ -1,0 +1,99 @@
+name: Mobile iOS legacy IPA
+
+# Unsigned IPA for iPadOS 16.4 devices, built on GitHub's own macOS runner. Sign it when sideloading.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - apps/mobile/**
+      - packages/**
+      - pnpm-lock.yaml
+      - .github/workflows/mobile-ios-legacy-ipa.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mobile-ios-legacy-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ipa:
+    name: Unsigned IPA
+    if: github.repository != 'pingdotgg/t3code'
+    runs-on: xcode-27
+    timeout-minutes: 120
+    env:
+      NODE_OPTIONS: --max-old-space-size=6144
+      APP_VARIANT: production
+      CI: "1"
+      EXPO_NO_GIT_STATUS: "1"
+      T3CODE_IOS_LEGACY_DEVICE: "1"
+      T3CODE_IOS_PERSONAL_TEAM: "1"
+      T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID: ${{ vars.T3CODE_IOS_BUNDLE_ID || format('io.github.{0}.t3code', github.repository_owner) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/mobile...
+
+      - name: Generate the iOS project
+        working-directory: apps/mobile
+        run: |
+          xcodebuild -version
+          vp exec expo prebuild --clean --platform ios
+
+      - name: Build
+        working-directory: apps/mobile/ios
+        shell: bash
+        run: |
+          workspace="$(ls -d *.xcworkspace | head -n 1)"
+          set -o pipefail
+          xcodebuild \
+            -workspace "$workspace" \
+            -scheme "${workspace%.xcworkspace}" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/derived" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee "$RUNNER_TEMP/xcodebuild.log" | grep -E "error:|warning: unguarded|\*\* BUILD|^▸|PhaseScriptExecution" || true
+          grep -q "\*\* BUILD SUCCEEDED \*\*" "$RUNNER_TEMP/xcodebuild.log"
+
+      - name: Package
+        shell: bash
+        run: |
+          app="$(ls -d "$RUNNER_TEMP"/derived/Build/Products/Release-iphoneos/*.app | head -n 1)"
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          cp -R "$app" "$RUNNER_TEMP/ipa/Payload/"
+          /usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" "$RUNNER_TEMP/ipa/Payload/$(basename "$app")/Info.plist"
+          (cd "$RUNNER_TEMP/ipa" && zip -qry "$RUNNER_TEMP/t3code-ipados16-unsigned.ipa" Payload)
+          ls -lh "$RUNNER_TEMP/t3code-ipados16-unsigned.ipa"
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: t3code-ipados16-unsigned
+          path: ${{ runner.temp }}/t3code-ipados16-unsigned.ipa
+          if-no-files-found: error
+
+      - name: Upload build log
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: xcodebuild-log
+          path: ${{ runner.temp }}/xcodebuild.log
+
+      - name: Publish release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete ipados16-latest --yes --cleanup-tag || true
+          gh release create ipados16-latest "$RUNNER_TEMP/t3code-ipados16-unsigned.ipa" \
+            --target "$GITHUB_SHA" --title "iPadOS 16 unsigned IPA" \
+            --notes "Unsigned build of $GITHUB_SHA for iPadOS 16.4+. Sign it when sideloading."
