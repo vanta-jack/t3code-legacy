@@ -4,7 +4,7 @@ name: Mobile iOS legacy IPA
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, "devin/**"]
     paths:
       - apps/mobile/**
       - packages/**
