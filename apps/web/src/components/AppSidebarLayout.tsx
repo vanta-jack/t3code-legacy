@@ -1,3 +1,4 @@
+import { useIdleSettingsPreload } from "./settings/useIdleSettingsPreload";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
 import * as Schema from "effect/Schema";
@@ -70,13 +71,21 @@ import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 const MACOS_TRAFFIC_LIGHTS_LEFT_INSET = "var(--desktop-window-controls-inset, 90px)";
 
+// Cached: reading innerWidth during render forces a layout of whatever the commit just changed.
+let viewportWidth = window.innerWidth;
+
 function subscribeToViewportWidth(onChange: () => void): () => void {
-  window.addEventListener("resize", onChange);
-  return () => window.removeEventListener("resize", onChange);
+  const update = () => {
+    viewportWidth = window.innerWidth;
+    onChange();
+  };
+  update();
+  window.addEventListener("resize", update);
+  return () => window.removeEventListener("resize", update);
 }
 
 function readViewportWidth(): number {
-  return window.innerWidth;
+  return viewportWidth;
 }
 
 // Cache the synchronous fullscreen IPC read until subscription.
@@ -428,6 +437,7 @@ export function AppSidebarLayout({
 }) {
   const gt = useGT();
   const sidebarArea = workspaceAreaProps("sidebar", 0, gt`Threads`);
+  useIdleSettingsPreload();
   const [sidebarRouteReveal] = useState<SidebarRouteReveal>(() => ({
     observedKey: null,
     pendingKey: null,
@@ -476,7 +486,7 @@ export function AppSidebarLayout({
   return (
     <PanelAnimationSuppressionProvider value={panelAnimationsSuppressed}>
       <SidebarProvider
-        className="h-dvh! min-h-0!"
+        className="h-dvh! min-h-0! overflow-x-clip"
         data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
         storageKey="chat_thread_sidebar_open"
         style={sidebarProviderStyle}

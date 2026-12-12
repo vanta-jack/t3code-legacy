@@ -4,7 +4,7 @@ import { useAtomValue } from "@effect/atom-react";
 import * as Effect from "effect/Effect";
 import { useGT } from "gt-react";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { useEffect, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useRef, useState } from "react";
 import {
   ComposerPromptEditorTiptap as ComposerPromptEditor,
   type ComposerPromptEditorHandle,
@@ -30,7 +30,18 @@ const PROMPT_PREVIEW_TEXT =
 
 function noop() {}
 
+// The editor and terminal previews are the heaviest mounts on the page, so the page paints first
+// and they fill in after.
+function useMountAfterFirstPaint(): boolean {
+  return useDeferredValue(true, false);
+}
+
 export function PromptFontPreview() {
+  if (!useMountAfterFirstPaint()) return <Skeleton shape="card" className="mt-1 mb-2 h-16" />;
+  return <PromptFontPreviewEditor />;
+}
+
+function PromptFontPreviewEditor() {
   const gt = useGT();
   const editorRef = useRef<ComposerPromptEditorHandle>(null);
   const [prompt, setPrompt] = useState(PROMPT_PREVIEW_TEXT);
@@ -156,7 +167,12 @@ function previewTerminalFont(family: string, size: number): { family?: string; s
   return trimmed.length > 0 ? { family: trimmed, size } : { size };
 }
 
-export function TerminalFontPreview({ family, size }: { family: string; size: number }) {
+export function TerminalFontPreview(props: { family: string; size: number }) {
+  if (!useMountAfterFirstPaint()) return <Skeleton shape="card" className="mt-1 mb-2 h-52" />;
+  return <TerminalFontPreviewSurface {...props} />;
+}
+
+function TerminalFontPreviewSurface({ family, size }: { family: string; size: number }) {
   const gt = useGT();
   const mountRef = useRef<HTMLDivElement>(null);
   const [surface, setSurface] = useState<GhosttyTerminalSurface | null>(null);

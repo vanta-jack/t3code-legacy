@@ -147,6 +147,11 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const preloadSection = useSettingsSectionPrefetch();
   const currentHash = useLocation({ select: (location) => location.hash });
   const activePath = SETTINGS_DETAIL_PAGE_PARENTS[pathname] ?? pathname;
+  const [pressedSection, setPressedSection] = useState<{
+    to: SettingsPath;
+    from: string;
+  } | null>(null);
+  const pressedPath = pressedSection?.from === pathname ? pressedSection.to : null;
   const searchInputRef = useRef<HTMLInputElement>(null);
   const compactSearchButtonRef = useRef<HTMLButtonElement>(null);
   const [query, setQuery] = useState("");
@@ -217,11 +222,17 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
 
   const handleSectionClick = (to: SettingsPath) => {
     setCompactSearchOpen(false);
-    void navigate({
-      to,
-      hash: "",
-      replace: true,
-      hashScrollIntoView: false,
+    setPressedSection({ to, from: pathname });
+    // Paint the pressed item before the section mounts, so a slow device answers the tap at once.
+    requestAnimationFrame(() => {
+      setTimeout(() => {
+        void navigate({
+          to,
+          hash: "",
+          replace: true,
+          hashScrollIntoView: false,
+        });
+      }, 0);
     });
   };
 
@@ -480,7 +491,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                                 <SidebarMenuButton
                                   data-settings-section={to}
                                   aria-current={isActive ? "page" : undefined}
-                                  isActive={isActive}
+                                  isActive={pressedPath === null ? isActive : pressedPath === to}
                                   onPointerEnter={() => preloadSection(to)}
                                   onFocus={() => preloadSection(to)}
                                   onClick={() => handleSectionClick(to)}

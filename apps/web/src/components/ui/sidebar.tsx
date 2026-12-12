@@ -295,6 +295,61 @@ function resolveSidebarResizable({
   };
 }
 
+// Slides the inset with a compositor transform so the page lays out once per toggle, not once per frame.
+function useOffcanvasInsetSlide(
+  rootRef: React.RefObject<HTMLDivElement | null>,
+  enabled: boolean,
+  state: "expanded" | "collapsed",
+  durationMs: number,
+) {
+  const previousState = React.useRef(state);
+  const running = React.useRef<Animation | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts a Web Animations slide on DOM nodes once the toggled layout has committed
+  React.useLayoutEffect(() => {
+    if (previousState.current === state) return;
+    previousState.current = state;
+    const root = rootRef.current;
+    const wrapper = root?.closest<HTMLElement>("[data-panel-animations]");
+    if (!enabled || !root || !wrapper) return;
+    const skip = "sidebarSkipSlide" in wrapper.dataset;
+    delete wrapper.dataset.sidebarSkipSlide;
+    const active = running.current;
+    // Bail before measuring: with animations off, a toggle must not force a layout here.
+    if (!active && (skip || wrapper.dataset.panelAnimations !== "true" || durationMs <= 0)) return;
+    const gap = root.querySelector<HTMLElement>('[data-slot="sidebar-gap"]');
+    const inset = root.parentElement?.querySelector<HTMLElement>(
+      ':scope > [data-slot="sidebar-inset"]',
+    );
+    if (!gap || !inset) return;
+
+    // An uninterrupted slide spans the sidebar's CSS width, so only a reversal has to measure.
+    const open = "translateX(var(--sidebar-width))";
+    const to = state === "expanded" ? open : "translateX(0px)";
+    const from = active
+      ? `translateX(${inset.getBoundingClientRect().left - gap.getBoundingClientRect().right}px)`
+      : state === "expanded"
+        ? "translateX(0px)"
+        : open;
+    active?.cancel();
+    running.current = null;
+    gap.style.removeProperty("width");
+    if (skip || wrapper.dataset.panelAnimations !== "true" || durationMs <= 0) return;
+
+    // Opening keeps the wide layout until the slide ends; closing takes the wide layout up front.
+    if (state === "expanded") gap.style.width = "0px";
+    const animation = inset.animate([{ transform: from }, { transform: to }], {
+      duration: durationMs,
+      easing: "ease-out",
+    });
+    running.current = animation;
+    animation.onfinish = () => {
+      if (running.current !== animation) return;
+      running.current = null;
+      gap.style.removeProperty("width");
+    };
+  }, [durationMs, enabled, rootRef, state]);
+}
+
 function Sidebar({
   side = "left",
   variant = "sidebar",
@@ -318,6 +373,9 @@ function Sidebar({
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const panelAnimationsActive = panelAnimationDurationMs > 0 && !prefersReducedMotion;
   const offcanvasCollapsed = !isMobile && collapsible === "offcanvas" && state === "collapsed";
+  const slides = side === "left" && collapsible === "offcanvas";
+  const rootRef = React.useRef<HTMLDivElement>(null);
+  useOffcanvasInsetSlide(rootRef, slides && !isMobile, state, panelAnimationDurationMs);
 
   const resolvedResizable = resolveSidebarResizable({ collapsible, isMobile, resizable });
   const instanceContextValue: SidebarInstanceContextProps = { side, resizable: resolvedResizable };
@@ -392,6 +450,7 @@ function Sidebar({
   return (
     <SidebarInstanceContext value={instanceContextValue}>
       <div
+        ref={rootRef}
         className="group peer hidden text-sidebar-foreground md:block"
         data-collapsible={state === "collapsed" ? collapsible : ""}
         data-collapsible-mode={collapsible}
@@ -404,7 +463,8 @@ function Sidebar({
         <div
           className={cn(
             "relative w-(--sidebar-width) bg-transparent",
-            "[[data-panel-animations=true]_&]:transition-[width] [[data-panel-animations=true]_&]:[transition-duration:var(--panel-animation-duration)] [[data-panel-animations=true]_&]:ease-out",
+            !slides &&
+              "[[data-panel-animations=true]_&]:transition-[width] [[data-panel-animations=true]_&]:[transition-duration:var(--panel-animation-duration)] [[data-panel-animations=true]_&]:ease-out",
             "group-data-[collapsible=offcanvas]:w-0",
             "group-data-[side=right]:rotate-180",
             variant === "floating" || variant === "inset"
@@ -416,9 +476,14 @@ function Sidebar({
         <div
           className={cn(
             "fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) md:flex",
-            "[[data-panel-animations=true]_&]:transition-[left,right,width] [[data-panel-animations=true]_&]:[transition-duration:var(--panel-animation-duration)] [[data-panel-animations=true]_&]:ease-out",
+            slides
+              ? "[[data-panel-animations=true]_&]:transition-[transform]"
+              : "[[data-panel-animations=true]_&]:transition-[left,right,width]",
+            "[[data-panel-animations=true]_&]:[transition-duration:var(--panel-animation-duration)] [[data-panel-animations=true]_&]:ease-out",
             side === "left"
-              ? "left-0 group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)]"
+              ? slides
+                ? "left-0 group-data-[collapsible=offcanvas]:[transform:translateX(-100%)]"
+                : "left-0 group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)]"
               : "right-0 group-data-[collapsible=offcanvas]:right-[calc(var(--sidebar-width)*-1)]",
             variant === "floating" || variant === "inset"
               ? "p-2 group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+(--spacing(4))+2px)]"
@@ -519,7 +584,7 @@ function SidebarRestoreHandle({ options }: { options: SidebarResolvedResizableOp
           wrapper.dataset.sidebarDragState = restorePending ? "expanded" : "collapsed";
         }
         const width = clampSidebarWidth(nextWidth, options);
-        container.style.left = restorePending ? "0px" : `${-width}px`;
+        container.style.transform = `translateX(${restorePending ? 0 : -width}px)`;
         for (const element of [container, gap]) {
           element.style.width = `${restorePending || element === container ? width : 0}px`;
           element.style.transitionDuration = "0ms";
@@ -529,13 +594,14 @@ function SidebarRestoreHandle({ options }: { options: SidebarResolvedResizableOp
       finish(width, moved) {
         suppressClick.current = moved;
         if (moved && restorePending) {
+          wrapper.dataset.sidebarSkipSlide = "";
           commitSidebarWidth(wrapper, options, width);
           setOpen(true);
         }
       },
       cleanup() {
         delete wrapper.dataset.sidebarDragState;
-        container.style.removeProperty("left");
+        container.style.removeProperty("transform");
         for (const element of [container, gap]) {
           element.style.removeProperty("width");
           element.style.removeProperty("transition-duration");
@@ -628,8 +694,10 @@ function SidebarRail({
           `${collapsePending && element !== sidebarContainer ? 0 : value}px`,
         );
       });
-      // Match the offcanvas left offset so releasing a drag cannot restart the slide.
-      if (canCollapse) sidebarContainer.style.left = collapsePending ? `${-value}px` : "0px";
+      // Match the offcanvas offset so releasing a drag cannot restart the slide.
+      if (canCollapse) {
+        sidebarContainer.style.transform = `translateX(${collapsePending ? -value : 0}px)`;
+      }
     };
     widthTargets.forEach((element) => {
       element.style.setProperty("transition-duration", "0ms");
@@ -666,12 +734,15 @@ function SidebarRail({
       finish(finalWidth, moved) {
         suppressClickRef.current = moved;
         commitSidebarWidth(wrapper, options, finalWidth);
-        if (moved && collapsePending) setOpen(false);
+        if (moved && collapsePending) {
+          wrapper.dataset.sidebarSkipSlide = "";
+          setOpen(false);
+        }
       },
       cleanup() {
         if (canCollapse) {
           delete wrapper.dataset.sidebarDragState;
-          sidebarContainer.style.removeProperty("left");
+          sidebarContainer.style.removeProperty("transform");
         }
         widthTargets.forEach((element) => {
           element.style.removeProperty("width");

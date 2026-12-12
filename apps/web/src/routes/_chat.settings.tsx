@@ -1,6 +1,6 @@
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { Outlet, createFileRoute, useLocation, useRouter } from "@tanstack/react-router";
-import { useState, type ReactNode } from "react";
+import { useDeferredValue, useState, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { RotateCcwIcon } from "lucide-react";
 import { Button } from "../components/ui/button";
@@ -154,6 +154,8 @@ function SettingsContentLayout() {
       ? environment?.environmentId
       : JSON.stringify(search);
   const [restoreSignal, setRestoreSignal] = useState(0);
+  // Entering settings paints the nav and header first; the section fills in on the next render.
+  const contentReady = useDeferredValue(true, false);
 
   return (
     <AppRouteModal label={gt`Settings`}>
@@ -173,7 +175,7 @@ function SettingsContentLayout() {
           </header>
           <div key={`${contentScopeKey}:${restoreSignal}`} className="min-h-0 flex flex-1 flex-col">
             <SettingsScopeBoundary pathname={pathname}>
-              <Outlet />
+              {contentReady ? <Outlet /> : null}
             </SettingsScopeBoundary>
           </div>
         </div>
