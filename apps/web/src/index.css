@@ -536,10 +536,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 }
 
 @utility dropdown-glass {
+  /* No relative-colour alpha normalisation here: it kills the page process on iPadOS 16 Safari. */
   --dropdown-glass-surface: var(--popover);
-  @supports (color: oklch(from white l c h / 1)) {
-    --dropdown-glass-surface: oklch(from var(--popover) l c h / 1);
-  }
   background: color-mix(
     in srgb,
     var(--dropdown-glass-surface) 18%,
