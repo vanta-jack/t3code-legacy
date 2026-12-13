@@ -4,9 +4,9 @@ import {
   type FocusEvent,
   type MouseEventHandler,
   type ReactNode,
+  type RefObject,
   useLayoutEffect,
   useRef,
-  useState,
 } from "react";
 import {
   type PreviewPanelInlineSize,
@@ -78,6 +78,86 @@ function holdsPanelFocus(host: HTMLElement, pressedToggle: HTMLElement | null) {
   );
 }
 
+const PANEL_SLIDE_WIDTH_PROPERTY = "--panel-slide-width";
+
+/**
+ * Opens and closes the panel with compositor transforms, so the page lays out once per toggle
+ * instead of once per frame. The panel keeps no layout width while it moves: its clip box
+ * overlays the chat and slides, and the content counter-slides to stay pinned to the right edge.
+ */
+function usePanelSlide(
+  hostRef: RefObject<HTMLDivElement | null>,
+  clipRef: RefObject<HTMLDivElement | null>,
+  contentRef: RefObject<HTMLDivElement | null>,
+  enabled: boolean,
+  open: boolean,
+) {
+  const previousOpen = useRef<boolean | null>(null);
+  const running = useRef<{ clip: Animation; content: Animation } | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts a Web Animations slide on DOM nodes once the toggled layout has committed
+  useLayoutEffect(() => {
+    const wasOpen = previousOpen.current;
+    previousOpen.current = open;
+    const host = hostRef.current;
+    const clip = clipRef.current;
+    const content = contentRef.current;
+    if (!host || !clip || !content) return;
+    const active = running.current;
+    const settle = () => {
+      running.current?.clip.cancel();
+      running.current?.content.cancel();
+      running.current = null;
+      host.style.removeProperty(PANEL_SLIDE_WIDTH_PROPERTY);
+      host.style.removeProperty("z-index");
+      clip.style.removeProperty("position");
+      clip.style.removeProperty("inset");
+      clip.style.removeProperty("width");
+      clip.style.removeProperty("box-shadow");
+    };
+    // A panel that mounts closed has nothing to slide.
+    if (wasOpen === open || (wasOpen === null && !open)) return;
+    const wrapper = host.closest<HTMLElement>("[data-panel-animations]");
+    const durationMs = Number.parseFloat(
+      wrapper?.style.getPropertyValue("--panel-animation-duration") ?? "",
+    );
+    if (!enabled || wrapper?.dataset.panelAnimations !== "true" || !(durationMs > 0)) {
+      if (active) settle();
+      return;
+    }
+    // The content has an explicit width, so it measures the same open, closed, or mid-slide.
+    const width = content.offsetWidth + 1;
+    // A reversal continues from wherever the running slide has reached.
+    const reached = active ? new DOMMatrixReadOnly(getComputedStyle(clip).transform).m41 : null;
+    const from = reached ?? (open ? width : 0);
+    const to = open ? 0 : width;
+    settle();
+    // Opening keeps the chat's wide layout until the slide ends; closing takes it up front.
+    host.style.setProperty(PANEL_SLIDE_WIDTH_PROPERTY, "0px");
+    // The overlay has to cover the chat's own raised layers, such as the composer.
+    host.style.zIndex = "30";
+    clip.style.position = "absolute";
+    clip.style.inset = "0 0 0 auto";
+    clip.style.width = `${width}px`;
+    // Stands in for the host's left border, which has no width to sit on while it slides.
+    clip.style.boxShadow = "-1px 0 0 var(--border)";
+    const timing = { duration: durationMs, easing: "ease-out", fill: "forwards" } as const;
+    const animations = {
+      clip: clip.animate(
+        [{ transform: `translateX(${from}px)` }, { transform: `translateX(${to}px)` }],
+        timing,
+      ),
+      content: content.animate(
+        [{ transform: `translateX(${-from}px)` }, { transform: `translateX(${-to}px)` }],
+        timing,
+      ),
+    };
+    running.current = animations;
+    animations.clip.onfinish = () => {
+      if (running.current === animations) settle();
+    };
+  }, [clipRef, contentRef, enabled, hostRef, open]);
+}
+
 function PreviewPanelShellFrame(
   props: PreviewPanelShellProps & { inlineSize: PreviewPanelInlineSize },
 ) {
@@ -94,29 +174,9 @@ function PreviewPanelShellFrame(
   const lastBlurred = useRef<EventTarget | null>(null);
   const pressedToggle = useRef<HTMLElement | null>(null);
   const { width, handlers, observeRow } = props.inlineSize;
-  // Width animates only for an open or close. Any other width change disables
-  // the transition in the same commit that changes the width, so the browser
-  // never starts one; the next open or close re-enables it in its own commit,
-  // so nothing waits for a paint.
-  const [widthTransition, setWidthTransition] = useState(() => ({
-    open,
-    width,
-    maximized,
-    enabled: true,
-  }));
-  if (
-    widthTransition.open !== open ||
-    widthTransition.width !== width ||
-    widthTransition.maximized !== maximized
-  ) {
-    setWidthTransition({
-      open,
-      width,
-      maximized,
-      enabled: widthTransition.open !== open,
-    });
-  }
-  const suppressWidthTransition = collapsible && !widthTransition.enabled;
+  const clipRef = useRef<HTMLDivElement | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  usePanelSlide(hostRef, clipRef, contentRef, collapsible && !maximized, open);
   const attachHost = (host: HTMLDivElement) => {
     hostRef.current = host;
     const stopObservingRow = observeRow(host);
@@ -195,9 +255,6 @@ function PreviewPanelShellFrame(
               "flex-1"
             : "shrink-0 border-l border-border"
           : "w-full",
-        collapsible &&
-          "[[data-panel-animations=true]_&]:transition-[width] [[data-panel-animations=true]_&]:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:ease-out",
-        collapsible && open && "[[data-panel-animations=true]_&]:starting:w-0!",
         collapsible && !open && "pointer-events-none",
       )}
       style={
@@ -208,8 +265,7 @@ function PreviewPanelShellFrame(
                 ? "100%"
                 : collapsible && !open
                   ? "0px"
-                  : `var(${RESIZABLE_WIDTH_PROPERTY})`,
-              transitionDuration: suppressWidthTransition ? "0ms" : undefined,
+                  : `var(${PANEL_SLIDE_WIDTH_PROPERTY}, var(${RESIZABLE_WIDTH_PROPERTY}))`,
             } as CSSProperties)
           : undefined
       }
@@ -221,6 +277,7 @@ function PreviewPanelShellFrame(
           instead of sliding the tab bar under the title bar controls. The width
           is passed through explicitly because the property does not inherit. */}
       <div
+        ref={clipRef}
         className={cn(
           "h-full min-h-0 w-full",
           collapsible && "overflow-clip",
@@ -228,8 +285,9 @@ function PreviewPanelShellFrame(
         )}
       >
         <div
+          ref={contentRef}
           className={cn(
-            "flex h-full min-h-0 min-w-0 flex-col",
+            "flex h-full min-h-0 min-w-0 flex-col bg-background",
             collapsible && !maximized && "shrink-0 [--resizable-width:inherit]",
           )}
           style={
