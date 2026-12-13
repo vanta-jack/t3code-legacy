@@ -46,10 +46,10 @@ jobs:
           mkdir -p "$RUNNER_TEMP/demo-project" && git -C "$RUNNER_TEMP/demo-project" init -q
           node apps/server/src/bin.ts project add "$RUNNER_TEMP/demo-project" --base-dir "$home"
           node apps/server/src/bin.ts serve --port 13800 --host 127.0.0.1 --base-dir "$home" > "$RUNNER_TEMP/server.log" 2>&1 &
-          # The server answers HTTP before it prints the pairing URL.
-          for _ in $(seq 1 60); do
-            pair="$(grep -o '/pair#token=[A-Za-z0-9_-]*' "$RUNNER_TEMP/server.log" | head -1 || true)"
-            [ -n "$pair" ] && break
+          for _ in $(seq 1 60); do grep -q "server is ready" "$RUNNER_TEMP/server.log" && break; sleep 1; done
+          # The startup token lasts 5 minutes; the simulator runtime download alone takes longer.
+          pair="$(node apps/server/src/bin.ts pair --ttl 2h --base-dir "$home" | grep -o '/pair#token=[A-Za-z0-9_-]*' | head -1 || true)"
+          [ -n "$pair" ] && break
             sleep 1
           done
           [ -n "$pair" ] || { cat "$RUNNER_TEMP/server.log"; exit 1; }
