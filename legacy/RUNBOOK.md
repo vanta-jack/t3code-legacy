@@ -35,9 +35,12 @@ Appearance → Interface → Advanced; 0 ms is off.
    - _Known-bad hit:_ upstream reintroduced something on the list. Remove it again in the patch that
      owns it.
    - _Check or build failure:_ fix it in the patch that caused it, not in a new commit on top.
-3. **Stand-in testbed**, then **the iPad** as the last check: pair, start with the sidebar collapsed,
-   and walk the Check column.
-4. **Feed back.** Anything done by hand in step 2 goes back into the patch commits, this table, and
+3. **Stand-in testbed.** Pushing the branch runs `.github/workflows/legacy-ipad5.yml`, which loads the
+   build in [ipad5-testbed](https://github.com/vanta-jack/ipad5-testbed), a separate repository this
+   one only calls. Its `docs/COVERAGE.md` says what a pass means: it catches layout and Safari 16.4
+   breakage and pages that fail to draw, and it missed the collapsed-sidebar crash.
+4. **The iPad** is the last check: pair, start with the sidebar collapsed, and walk the Check column.
+5. **Feed back.** Anything done by hand in step 2 goes back into the patch commits, this table, and
    `known-bad.tsv`, so the next first pass already expects it.
 
 ## When a new upstream release dies on the iPad
@@ -45,8 +48,8 @@ Appearance → Interface → Advanced; 0 ms is off.
 Safari kills the page without a JavaScript error, so nothing in the app can report it. Bisect
 upstream instead: build the web client at commits between the last good and first bad ref, load each
 on the iPad for 20 seconds with the saved state that triggers the crash, and record which survive.
-Saved state matters: the first crash only happened with the sidebar stored as collapsed. Linux WebKit
-did not reproduce it. Add the offending construct to `known-bad.tsv` with the upstream commit.
+Saved state matters: the first crash only happened with the sidebar stored as collapsed. Neither Linux WebKit
+nor the testbed reproduced it. Add the offending construct to `known-bad.tsv` with the upstream commit.
 
 ## Not here
 

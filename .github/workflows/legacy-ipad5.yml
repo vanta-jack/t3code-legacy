@@ -1,0 +1,93 @@
+# Loads the patched web client in the iPad 5th Gen stand-in (vanta-jack/ipad5-testbed) with the
+# sidebar collapsed and open. A pass here does not replace the iPad; see legacy/RUNBOOK.md.
+name: Legacy iPad 5 testbed
+
+on:
+  push:
+    branches: ["legacy/**", "devin/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ipad5:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        with:
+          node-version-file: package.json
+          run-install: false
+
+      - name: Known-bad list
+        run: |
+          failed=0
+          while IFS=$'\t' read -r path needle reason; do
+            [ -n "$path" ] || continue
+            if grep -qF -- "$needle" "$path"; then echo "::error file=$path::contains '$needle': $reason"; failed=1; fi
+          done < legacy/known-bad.tsv
+          exit "$failed"
+
+      - name: Build the web client
+        run: vp install && cd apps/web && vp build
+
+      - name: Start an isolated T3 server
+        id: server
+        run: |
+          home="$RUNNER_TEMP/t3home"
+          mkdir -p "$RUNNER_TEMP/demo-project" && git -C "$RUNNER_TEMP/demo-project" init -q
+          node apps/server/src/bin.ts project add "$RUNNER_TEMP/demo-project" --base-dir "$home"
+          node apps/server/src/bin.ts serve --port 13800 --host 127.0.0.1 --base-dir "$home" > "$RUNNER_TEMP/server.log" 2>&1 &
+          for _ in $(seq 1 60); do curl -s -o /dev/null http://127.0.0.1:13800/ && break; sleep 1; done
+          pair="$(grep -o '/pair#token=[A-Za-z0-9_-]*' "$RUNNER_TEMP/server.log" | head -1)"
+          [ -n "$pair" ] || { cat "$RUNNER_TEMP/server.log"; exit 1; }
+          echo "pair=$pair" >> "$GITHUB_OUTPUT"
+
+      - name: Sidebar collapsed
+        uses: vanta-jack/ipad5-testbed@v0.1.0
+        with:
+          dir: apps/web/dist
+          first: ${{ steps.server.outputs.pair }}
+          ready: '[data-testid="composer-editor"]'
+          reps: "2"
+          local-storage: |
+            chat_thread_sidebar_open=false
+          proxy: |
+            /api=http://127.0.0.1:13800
+            /ws=http://127.0.0.1:13800
+            /oauth=http://127.0.0.1:13800
+            /.well-known=http://127.0.0.1:13800
+            /mcp=http://127.0.0.1:13800
+          out: ${{ runner.temp }}/ipad5/collapsed
+
+      - name: Sidebar open
+        uses: vanta-jack/ipad5-testbed@v0.1.0
+        with:
+          dir: apps/web/dist
+          ready: '[data-testid="composer-editor"]'
+          reps: "2"
+          local-storage: |
+            chat_thread_sidebar_open=true
+          proxy: |
+            /api=http://127.0.0.1:13800
+            /ws=http://127.0.0.1:13800
+            /oauth=http://127.0.0.1:13800
+            /.well-known=http://127.0.0.1:13800
+            /mcp=http://127.0.0.1:13800
+          out: ${{ runner.temp }}/ipad5/open
+
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ipad5-testbed
+          path: |
+            ${{ runner.temp }}/ipad5
+            ${{ runner.temp }}/server.log

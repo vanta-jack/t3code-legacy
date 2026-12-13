@@ -43,5 +43,5 @@ vp i >/dev/null 2>&1 || { echo "FAIL      vp i"; failed=1; }
 if vp run check $changed >/dev/null 2>&1; then echo "pass      check"; else echo "FAIL      vp run check $changed"; failed=1; fi
 if (cd apps/web && vp build >/dev/null 2>&1); then echo "pass      web build"; else echo "FAIL      web build"; failed=1; fi
 
-[ "$failed" = 0 ] && echo "First pass clean on $branch. Still required: stand-in testbed, then the iPad (RUNBOOK.md)."
+[ "$failed" = 0 ] && echo "First pass clean on $branch. Still required: push for the testbed workflow, then the iPad (RUNBOOK.md)."
 exit "$failed"
