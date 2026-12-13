@@ -52,7 +52,7 @@ jobs:
           echo "pair=$pair" >> "$GITHUB_OUTPUT"
 
       - name: Sidebar collapsed
-        uses: vanta-jack/ipad5-testbed@v0.1.0
+        uses: vanta-jack/ipad5-testbed@v0.1.1
         with:
           dir: apps/web/dist
           first: ${{ steps.server.outputs.pair }}
@@ -69,7 +69,7 @@ jobs:
           out: ${{ runner.temp }}/ipad5/collapsed
 
       - name: Sidebar open
-        uses: vanta-jack/ipad5-testbed@v0.1.0
+        uses: vanta-jack/ipad5-testbed@v0.1.1
         with:
           dir: apps/web/dist
           ready: '[data-testid="composer-editor"]'
