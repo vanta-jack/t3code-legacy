@@ -9,7 +9,7 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { projectScriptCwd, projectScriptRuntimeEnv } from "@t3tools/shared/projectScripts";
 import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { useMessages } from "gt-react";
-import { lazy, memo, Suspense, useEffect } from "react";
+import { lazy, memo, type RefObject, Suspense, useEffect, useLayoutEffect, useRef } from "react";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { preloadChunk, trackRequiredChunkLoad } from "../lib/chunkReloadGuard";
@@ -62,6 +62,70 @@ interface PersistentThreadTerminalDrawerProps {
   onAddTerminalContext: (selection: TerminalContextSelection) => void;
 }
 
+/**
+ * Opens and closes the drawer with a compositor transform, so the chat lays out once per toggle
+ * instead of once per frame. The drawer keeps no layout height while it moves: a fixed clip box
+ * overlays the bottom of the chat and the drawer slides inside it.
+ */
+function useDrawerSlide(
+  hostRef: RefObject<HTMLDivElement | null>,
+  clipRef: RefObject<HTMLDivElement | null>,
+  open: boolean,
+) {
+  const previousOpen = useRef<boolean | null>(null);
+  const running = useRef<Animation | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts a Web Animations slide on DOM nodes once the toggled layout has committed
+  useLayoutEffect(() => {
+    const wasOpen = previousOpen.current;
+    previousOpen.current = open;
+    const host = hostRef.current;
+    const clip = clipRef.current;
+    const drawer = clip?.firstElementChild;
+    if (!host || !clip || !(drawer instanceof HTMLElement)) return;
+    const active = running.current;
+    const settle = () => {
+      running.current?.cancel();
+      running.current = null;
+      for (const property of ["grid-template-rows", "overflow", "position", "z-index"]) {
+        host.style.removeProperty(property);
+      }
+      for (const property of ["position", "inset", "height"]) clip.style.removeProperty(property);
+    };
+    // A drawer that mounts closed has nothing to slide.
+    if (wasOpen === open || (wasOpen === null && !open)) return;
+    const wrapper = host.closest<HTMLElement>("[data-panel-animations]");
+    const durationMs = Number.parseFloat(
+      wrapper?.style.getPropertyValue("--panel-animation-duration") ?? "",
+    );
+    if (wrapper?.dataset.panelAnimations !== "true" || !(durationMs > 0)) {
+      if (active) settle();
+      return;
+    }
+    // The drawer has an explicit height, so it measures the same open, closed, or mid-slide.
+    const height = drawer.offsetHeight;
+    // A reversal continues from wherever the running slide has reached.
+    const reached = active ? new DOMMatrixReadOnly(getComputedStyle(drawer).transform).m42 : null;
+    const from = reached ?? (open ? height : 0);
+    settle();
+    // Opening keeps the chat's tall layout until the slide ends; closing takes it up front.
+    host.style.gridTemplateRows = "0fr";
+    host.style.overflow = "visible";
+    host.style.position = "relative";
+    host.style.zIndex = "45";
+    clip.style.position = "absolute";
+    clip.style.inset = "auto 0 0 0";
+    clip.style.height = `${height}px`;
+    const animation = drawer.animate(
+      [{ transform: `translateY(${from}px)` }, { transform: `translateY(${open ? 0 : height}px)` }],
+      { duration: durationMs, easing: "ease-out", fill: "forwards" },
+    );
+    running.current = animation;
+    animation.onfinish = () => {
+      if (running.current === animation) settle();
+    };
+  }, [clipRef, hostRef, open]);
+}
+
 export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerminalDrawer({
   threadRef,
   threadId,
@@ -90,6 +154,9 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
     selectThreadTerminalUiState(state.terminalUiStateByThreadKey, threadRef),
   );
   const visible = active && terminalUiState.terminalOpen;
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const clipRef = useRef<HTMLDivElement | null>(null);
+  useDrawerSlide(hostRef, clipRef, visible);
   const metadata = useTerminalDrawerSessions(threadRef.environmentId, threadId);
   const knownTerminalSessions = metadata?.sessions;
   const snapshotId = metadata?.snapshotId;
@@ -209,15 +276,13 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
   return (
     <Suspense fallback={null}>
       <div
+        ref={hostRef}
         className={cn(
           "grid shrink-0 overflow-clip",
           active ? (visible ? "grid-rows-[1fr]" : "grid-rows-[0fr]") : "hidden",
-          active &&
-            "[[data-panel-animations=true]_&]:transition-[grid-template-rows] [[data-panel-animations=true]_&]:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:ease-out",
-          active && visible && "[[data-panel-animations=true]_&]:starting:grid-rows-[0fr]!",
         )}
       >
-        <div className="min-h-0 overflow-clip">
+        <div ref={clipRef} className="min-h-0 overflow-clip">
           <ThreadTerminalDrawer
             threadRef={threadRef}
             threadId={threadId}
