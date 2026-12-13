@@ -49,9 +49,6 @@ jobs:
           for _ in $(seq 1 60); do grep -q "server is ready" "$RUNNER_TEMP/server.log" && break; sleep 1; done
           # The startup token lasts 5 minutes; the simulator runtime download alone takes longer.
           pair="$(node apps/server/src/bin.ts pair --ttl 2h --base-dir "$home" | grep -o '/pair#token=[A-Za-z0-9_-]*' | head -1 || true)"
-          [ -n "$pair" ] && break
-            sleep 1
-          done
           [ -n "$pair" ] || { cat "$RUNNER_TEMP/server.log"; exit 1; }
           echo "pair=$pair" >> "$GITHUB_OUTPUT"
 
