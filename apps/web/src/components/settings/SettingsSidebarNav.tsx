@@ -1,6 +1,7 @@
 import {
   lazy,
   Suspense,
+  useDeferredValue,
   useEffect,
   useRef,
   useState,
@@ -166,6 +167,8 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
     useHasMcpGatewayEnvironment(),
   );
   const results = searchSettings(query, searchableItems, m);
+  // Building every matching row takes a long frame, so the list trails the typed text.
+  const shownResults = searchSettings(useDeferredValue(query), searchableItems, m);
   const isSearching = query.trim().length > 0;
   const hasResults = results.length > 0;
   const maxResultIndex = Math.max(results.length - 1, 0);
@@ -408,7 +411,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                 role={hasResults ? "listbox" : undefined}
                 aria-label={hasResults ? gt`Settings search results` : undefined}
               >
-                {results.map((item, index) => (
+                {shownResults.map((item, index) => (
                   <SidebarMenuItem
                     key={item.id}
                     role="presentation"
